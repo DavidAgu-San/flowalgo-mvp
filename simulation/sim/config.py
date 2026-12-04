@@ -18,8 +18,12 @@ MODEL_GENERATOR = os.getenv("SIM_MODEL_GENERATOR", "claude-opus-5-5")
 MODEL_STUDENT = os.getenv("SIM_MODEL_STUDENT", "claude-haiku-5-5")
 MODEL_JUDGE = os.getenv("SIM_MODEL_JUDGE", "claude-opus-5-5")
 
-# The real FlowAlgo app must be running (npm run dev) for the experimental condition.
-FLOWALGO_URL = os.getenv("FLOWALGO_URL", "http://localhost:3000/api/generate")
+# The real FlowAlgo app, used for the experimental condition. Either the deployed site
+# (the `site_url` Terraform output) or `npm run dev` with API_PROXY_URL set.
+# An older value ending in /api/generate still works.
+FLOWALGO_URL = os.getenv("FLOWALGO_URL", "http://localhost:3000").removesuffix("/api/generate").rstrip("/")
+# Anonymous owner ID for the simulation's jobs, so they stay out of anyone's History tab.
+FLOWALGO_OWNER = os.getenv("FLOWALGO_OWNER", "simulation-runner")
 
 CATEGORIES = [
     "University Processes",

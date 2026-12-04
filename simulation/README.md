@@ -13,7 +13,7 @@ Scenario Generator (Agent 4) ──► workflow text + hidden answer key
                  ┌─────────────────────┴─────────────────────┐
                  ▼                                           ▼
         Control: text only                   FlowAlgo: text + diagram from the
-                                             real app (localhost:3000/api/generate)
+                                             real app (/api/jobs on AWS)   
                  │                                           │
      Marcus and Tiana each answer               Marcus and Tiana each answer
                  └─────────────────────┬─────────────────────┘
@@ -32,7 +32,7 @@ Scenario Generator (Agent 4) ──► workflow text + hidden answer key
 | Scenario generator | `claude-opus-5-5` | `SIM_MODEL_GENERATOR` |
 | Students (Marcus, Tiana) | `claude-haiku-5-5` | `SIM_MODEL_STUDENT` |
 | Professor judge | `claude-opus-5-5` | `SIM_MODEL_JUDGE` |
-| FlowAlgo | whatever the app uses (`claude-sonnet-5-5`) | `ANTHROPIC_MODEL` in `../.env.local` |
+| FlowAlgo | whatever the app uses (`claude-sonnet-5-5`) | `anthropic_model` in `../infra/terraform.tfvars` |
 
 ## Metrics
 
@@ -51,7 +51,7 @@ Statistics: paired t-test per metric with Holm correction across the six metrics
 
 ## Running it
 
-From `flowalgo-mvp/simulation/`, with FlowAlgo running (`npm run dev` in `flowalgo-mvp/`):
+From `flowalgo-mvp/simulation/`, with FlowAlgo deployed to AWS (see `infra/README.md`) and `FLOWALGO_URL` set to the `site_url` Terraform output:
 
 ```powershell
 .venv\Scripts\python -m sim generate --n 50   # scenarios -> data/scenarios.jsonl

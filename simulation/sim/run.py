@@ -1,6 +1,7 @@
 """Run the experiment: FlowAlgo diagrams, student answers, and blind grading."""
 
 import random
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
@@ -8,6 +9,7 @@ import requests
 from .config import (
     CONDITIONS,
     FLOWALGO_FILE,
+    FLOWALGO_OWNER,
     FLOWALGO_URL,
     MODEL_JUDGE,
     MODEL_STUDENT,
@@ -28,15 +30,29 @@ def get_flowalgo_diagrams(scenarios: list[dict], workers: int) -> dict[str, str]
         return cache
 
     try:
-        requests.get(FLOWALGO_URL.rsplit("/api/", 1)[0], timeout=10)
+        requests.get(FLOWALGO_URL, timeout=10)
     except requests.ConnectionError:
-        raise SystemExit(f"FlowAlgo is not reachable at {FLOWALGO_URL}. Start it with `npm run dev`.")
+        raise SystemExit(f"FlowAlgo is not reachable at {FLOWALGO_URL}. Set FLOWALGO_URL to the deployed site_url.")
 
     def fetch(s):
-        r = requests.post(FLOWALGO_URL, json={"notes": s["workflow_text"]}, timeout=600)
-        data = r.json()
+        # FlowAlgo is asynchronous: queue a job, then poll until the worker Lambda finishes it.
+        r = requests.post(
+            f"{FLOWALGO_URL}/api/jobs",
+            json={"notes": s["workflow_text"], "owner": FLOWALGO_OWNER},
+            timeout=30,
+        )
+        job = r.json()
         if not r.ok:
-            raise RuntimeError(f"FlowAlgo failed on {s['id']}: {data.get('error')}")
+            raise RuntimeError(f"FlowAlgo failed on {s['id']}: {job.get('error')}")
+        deadline = time.time() + 600
+        while job["status"] not in ("DONE", "FAILED"):
+            if time.time() > deadline:
+                raise RuntimeError(f"FlowAlgo timed out on {s['id']} (job {job['id']})")
+            time.sleep(3)
+            job = requests.get(f"{FLOWALGO_URL}/api/jobs/{job['id']}", timeout=30).json()
+        if job["status"] == "FAILED":
+            raise RuntimeError(f"FlowAlgo failed on {s['id']}: {job.get('error')}")
+        data = {k: job[k] for k in ("mermaid", "summary", "inferred")}
         append_jsonl(FLOWALGO_FILE, {"scenario_id": s["id"], **data})
         print(f"  FlowAlgo diagram for {s['id']}")
         return s["id"], data["mermaid"]

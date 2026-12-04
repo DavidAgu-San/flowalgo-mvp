@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars and adjust. Every setting has a default in variables.tf.
+
+project                = "flowalgo"
+environment            = "dev"
+aws_region             = "us-east-1"
+anthropic_model        = "claude-sonnet-5-5"
+worker_max_concurrency = 5
+
+# Dev only: lets `terraform destroy` remove buckets that still hold files.
+force_destroy = true

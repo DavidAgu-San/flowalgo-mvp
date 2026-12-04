@@ -1,29 +1,38 @@
 'use client';
 
 import { BookOpen, Code2, Copy, Download, FileText, List, Paperclip, RotateCcw, Sparkles, X } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import MermaidDiagram from '@/components/MermaidDiagram';
 import PortalCard, { ActionTile } from '@/components/portal/PortalCard';
 import PortalHeader from '@/components/portal/PortalHeader';
 import TabNav, { TABS, type Tab } from '@/components/portal/TabNav';
+import { createJob, fetchHistory, uploadPdf, waitForJob, type InferredStep, type Job, type JobStatus } from '@/lib/api';
 import { TEMPLATES } from '@/lib/templates';
 
-// Keep in sync with MAX_PDF_BYTES in api/generate/route.ts.
+// Keep in sync with MAX_PDF_BYTES in backend/src/shared/config.ts. S3 also enforces it.
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
 
-type InferredStep = { nodeId: string; page: number; quote: string; reason: string };
 type Result = { mermaid: string; summary: string; inferred: InferredStep[] };
-type HistoryItem = Result & { id: number; title: string; notes: string; createdAt: Date; pdfName?: string };
-type Attachment = { name: string; data: string };
+type HistoryItem = Result & { id: string; title: string; notes: string; createdAt: Date; pdfName?: string };
 
-function readAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    // Result is "data:application/pdf;base64,<data>"; keep only <data>.
-    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
+const STATUS_TEXT: Record<JobStatus, string> = {
+  QUEUED: 'Queued…',
+  PROCESSING: 'Drawing your flowchart…',
+  DONE: 'Done',
+  FAILED: 'Failed',
+};
+
+function toHistoryItem(job: Job): HistoryItem {
+  return {
+    id: job.id,
+    title: job.title,
+    notes: job.notes,
+    pdfName: job.pdfName,
+    mermaid: job.mermaid ?? '',
+    summary: job.summary ?? '',
+    inferred: job.inferred ?? [],
+    createdAt: new Date(job.createdAt),
+  };
 }
 
 export default function Home() {
@@ -34,12 +43,27 @@ export default function Home() {
   const [result, setResult] = useState<Result | null>(null);
   const [svg, setSvg] = useState('');
   const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [pdf, setPdf] = useState<Attachment | null>(null);
+  const [pdf, setPdf] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // History is saved in DynamoDB, so it survives a reload.
+  const loadHistory = useCallback(async () => {
+    try {
+      const jobs = await fetchHistory();
+      setHistory(jobs.filter((job) => job.status === 'DONE').map(toHistoryItem));
+    } catch {
+      // History is a convenience; the rest of the page works without it.
+    }
+  }, []);
+
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory]);
 
   async function attachPdf(file: File | undefined) {
     if (fileInput.current) fileInput.current.value = '';
@@ -52,12 +76,8 @@ export default function Home() {
       setError('That PDF is larger than 3 MB. Try a shorter excerpt of the syllabus.');
       return;
     }
-    try {
-      setPdf({ name: file.name, data: await readAsBase64(file) });
-      setError('');
-    } catch {
-      setError('Could not read that file.');
-    }
+    setPdf(file);
+    setError('');
   }
 
   const handleRender = useCallback((renderedSvg: string) => setSvg(renderedSvg), []);
@@ -81,30 +101,25 @@ export default function Home() {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch('/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes, pdf: pdf?.data }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? 'Something went wrong.');
+      // 1. Send the PDF straight to S3, if one is attached.
+      let pdfKey: string | undefined;
+      if (pdf) {
+        setStatus('Uploading syllabus…');
+        pdfKey = await uploadPdf(pdf);
+      }
+      // 2. Queue the job, then 3. wait for the worker Lambda to finish it.
+      setStatus(STATUS_TEXT.QUEUED);
+      const queued = await createJob({ notes, pdfKey, pdfName: pdf?.name });
+      const job = await waitForJob(queued.id, (update) => setStatus(STATUS_TEXT[update.status]));
+      const item = toHistoryItem(job);
       setSvg('');
-      setResult(data);
-      setHistory((h) => [
-        {
-          ...data,
-          id: Date.now(),
-          notes,
-          pdfName: pdf?.name,
-          title: notes.trim().split('\n')[0].replace(/^[-\d.\s]+/, '').slice(0, 60),
-          createdAt: new Date(),
-        },
-        ...h,
-      ]);
+      setResult(item);
+      setHistory((h) => [item, ...h.filter((x) => x.id !== item.id)]);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
+      setStatus('');
     }
   }
 
@@ -159,7 +174,7 @@ export default function Home() {
                   className="inline-flex items-center gap-2 rounded bg-navy-800 px-5 py-3 font-medium text-white transition hover:bg-navy-700 disabled:opacity-50"
                 >
                   <Sparkles className="size-4 text-gold-400" />
-                  {loading ? 'Generating…' : 'Generate Flowchart'}
+                  {loading ? status || 'Generating…' : 'Generate Flowchart'}
                 </button>
                 <input
                   ref={fileInput}
@@ -217,7 +232,7 @@ export default function Home() {
 
             <PortalCard title="Flowchart" className="md:col-span-2 xl:col-span-4">
               {loading ? (
-                <div className="flex h-64 items-center justify-center text-gray-500">Drawing your flowchart…</div>
+                <div className="flex h-64 items-center justify-center text-gray-500">{status || 'Drawing your flowchart…'}</div>
               ) : result ? (
                 <>
                   <MermaidDiagram chart={result.mermaid} onRender={handleRender} />
@@ -259,14 +274,14 @@ export default function Home() {
         {tab === 'History' &&
           (history.length === 0 ? (
             <PortalCard title="History" pinned={false}>
-              <EmptyState text="Flowcharts you generate in this session show up here." />
+              <EmptyState text="Flowcharts you generate show up here, even after you reload the page." />
             </PortalCard>
           ) : (
             <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
               {history.map((item) => (
                 <PortalCard key={item.id} title={item.title || 'Untitled'} pinned={false} bodyClassName="flex flex-col">
                   <p className="text-xs uppercase tracking-wider text-gray-500">
-                    {item.createdAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    {item.createdAt.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                   </p>
                   <p className="mt-2 line-clamp-4 flex-1 text-sm leading-6 text-gray-700">{item.summary}</p>
                   {item.pdfName && (
