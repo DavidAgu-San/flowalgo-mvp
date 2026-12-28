@@ -6,14 +6,15 @@ import MermaidDiagram from '@/components/MermaidDiagram';
 import PortalCard, { ActionTile } from '@/components/portal/PortalCard';
 import PortalHeader from '@/components/portal/PortalHeader';
 import TabNav, { TABS, type Tab } from '@/components/portal/TabNav';
+import type { Explanations, InferredStep } from '@/lib/flowchart';
 import { TEMPLATES } from '@/lib/templates';
 
 // Keep in sync with MAX_PDF_BYTES in api/generate/route.ts.
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
 
-type InferredStep = { nodeId: string; page: number; quote: string; reason: string };
-type Result = { mermaid: string; summary: string; inferred: InferredStep[] };
-type HistoryItem = Result & { id: number; title: string; notes: string; createdAt: Date; pdfName?: string };
+type Result = { id: number; notes: string; mermaid: string; summary: string; inferred: InferredStep[] };
+type HistoryItem = Result & { title: string; createdAt: Date; pdfName?: string };
+type ExplanationState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; data: Explanations };
 type Attachment = { name: string; data: string };
 
 function readAsBase64(file: File): Promise<string> {
@@ -32,6 +33,8 @@ export default function Home() {
 
   const [notes, setNotes] = useState(TEMPLATES[0].notes);
   const [result, setResult] = useState<Result | null>(null);
+  // Keyed by result ID, so reopening a chart from History doesn't ask Claude again.
+  const [explanations, setExplanations] = useState<Record<number, ExplanationState>>({});
   const [svg, setSvg] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -77,6 +80,23 @@ export default function Home() {
     goTo('Home');
   }
 
+  async function explain({ id, notes, mermaid, inferred }: Result) {
+    const save = (state: ExplanationState) => setExplanations((all) => ({ ...all, [id]: state }));
+    save({ status: 'loading' });
+    try {
+      const response = await fetch('/api/explain', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notes, mermaid, inferred }),
+      });
+      if (!response.ok) throw new Error(`Explain request failed: ${response.status}`);
+      save({ status: 'ready', data: await response.json() });
+    } catch (err) {
+      console.error(err);
+      save({ status: 'error' });
+    }
+  }
+
   async function generateFlowchart() {
     setLoading(true);
     setError('');
@@ -88,13 +108,13 @@ export default function Home() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? 'Something went wrong.');
+      const next: Result = { ...data, id: Date.now(), notes };
       setSvg('');
-      setResult(data);
+      setResult(next);
+      void explain(next);
       setHistory((h) => [
         {
-          ...data,
-          id: Date.now(),
-          notes,
+          ...next,
           pdfName: pdf?.name,
           title: notes.trim().split('\n')[0].replace(/^[-\d.\s]+/, '').slice(0, 60),
           createdAt: new Date(),
@@ -127,9 +147,11 @@ export default function Home() {
   function openHistory(item: HistoryItem) {
     setNotes(item.notes);
     setSvg('');
-    setResult({ mermaid: item.mermaid, summary: item.summary, inferred: item.inferred });
+    setResult(item);
     goTo('Home');
   }
+
+  const explanation = result ? explanations[result.id] : undefined;
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
@@ -220,7 +242,14 @@ export default function Home() {
                 <div className="flex h-64 items-center justify-center text-gray-500">Drawing your flowchart…</div>
               ) : result ? (
                 <>
-                  <MermaidDiagram chart={result.mermaid} onRender={handleRender} />
+                  <ConceptBar state={explanation} onRetry={() => explain(result)} />
+                  <MermaidDiagram
+                    key={result.id}
+                    chart={result.mermaid}
+                    explanations={explanation?.status === 'ready' ? explanation.data : undefined}
+                    inferred={result.inferred}
+                    onRender={handleRender}
+                  />
                   {result.inferred.length > 0 && <InferredPanel steps={result.inferred} />}
                   {showCode && (
                     <pre className="mt-4 overflow-auto rounded bg-gray-100 p-4 font-mono text-sm">{result.mermaid}</pre>
@@ -338,6 +367,30 @@ function EmptyState({ text, tall }: { text: string; tall?: boolean }) {
   return (
     <div className={`flex items-center justify-center rounded border border-dashed border-gray-300 p-6 text-center text-gray-500 ${tall ? 'h-64' : 'h-full min-h-40'}`}>
       {text}
+    </div>
+  );
+}
+
+function ConceptBar({ state, onRetry }: { state?: ExplanationState; onRetry: () => void }) {
+  return (
+    <div className="mb-5 rounded bg-gray-50 p-4 text-sm text-gray-600" aria-live="polite">
+      {state?.status === 'ready' ? (
+        <>
+          <p className="text-gray-700">
+            <span className="font-bold text-navy-900">{state.data.concept.name}.</span> {state.data.concept.description}
+          </p>
+          <p className="mt-1">Hover over or tap any component to see what it means and how it fits in.</p>
+        </>
+      ) : state?.status === 'error' ? (
+        <p>
+          The explanations couldn&apos;t be loaded.{' '}
+          <button type="button" onClick={onRetry} className="text-brand underline underline-offset-2">
+            Try again
+          </button>
+        </p>
+      ) : (
+        <p>Writing an explanation for each component…</p>
+      )}
     </div>
   );
 }

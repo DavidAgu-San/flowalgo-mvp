@@ -27,3 +27,14 @@ body {
   background: var(--background);
   color: var(--foreground);
 }
+
+/* Flowchart components that have an explanation (set in MermaidDiagram). */
+.flowchart g.node[tabindex] {
+  cursor: help;
+  outline: none;
+}
+
+.flowchart g.node[tabindex]:is(:hover, :focus-visible) :is(rect, polygon, circle, path) {
+  stroke: var(--color-gold-500) !important;
+  stroke-width: 3px !important;
+}
