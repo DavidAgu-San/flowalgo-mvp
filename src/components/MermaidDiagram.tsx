@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import mermaid from 'mermaid';
 import NodeCard from '@/components/NodeCard';
+import NodePanel from '@/components/NodePanel';
 import type { Explanations, InferredStep } from '@/lib/flowchart';
 
 mermaid.initialize({
@@ -35,7 +36,7 @@ export default function MermaidDiagram({
   onRender,
 }: {
   chart: string;
-  /** Makes each explained component show a card on hover, focus, or tap. */
+  /** Makes each explained component show a card on hover, focus, or tap, and a side panel on click. */
   explanations?: Explanations;
   inferred?: InferredStep[];
   onRender?: (svg: string) => void;
@@ -44,6 +45,8 @@ export default function MermaidDiagram({
   const [svg, setSvg] = useState('');
   const [error, setError] = useState('');
   const [active, setActive] = useState<{ nodeId: string; element: Element } | null>(null);
+  // The component whose full explanation is open in the side panel.
+  const [selected, setSelected] = useState<{ nodeId: string; element: Element } | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // React rewrites the SVG whenever this object changes, which would drop the attributes set below.
@@ -84,20 +87,31 @@ export default function MermaidDiagram({
   }, [svg, explanations]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!selected) return;
+    selected.element.setAttribute('data-selected', '');
+    return () => selected.element.removeAttribute('data-selected');
+  }, [selected]);
+
+  // Escape closes the card first, then the panel.
+  useEffect(() => {
+    if (!active && !selected) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setActive(null);
+      if (event.key !== 'Escape') return;
+      if (active) setActive(null);
+      else setSelected(null);
     };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [active, selected]);
+
+  useEffect(() => {
+    if (!active) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element;
       if (!target.closest('[data-node-card]') && !active.element.contains(target)) setActive(null);
     };
-    document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onPointerDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('pointerdown', onPointerDown);
-    };
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [active]);
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);
@@ -111,12 +125,23 @@ export default function MermaidDiagram({
     closeTimer.current = setTimeout(() => setActive(null), CLOSE_DELAY_MS);
   }
 
-  function openFrom(target: EventTarget) {
+  function explainedNode(target: EventTarget) {
     const element = (target as Element).closest('g.node[tabindex]');
     const nodeId = element && nodeIdOf(element);
-    if (!nodeId) return;
+    return nodeId ? { nodeId, element } : null;
+  }
+
+  function openCard(target: EventTarget) {
+    const node = explainedNode(target);
+    if (!node) return;
     keepOpen();
-    setActive((current) => (current?.element === element ? current : { nodeId, element }));
+    setActive((current) => (current?.element === node.element ? current : node));
+  }
+
+  function openPanel(node: { nodeId: string; element: Element } | null) {
+    if (!node) return;
+    setSelected(node);
+    setActive(null);
   }
 
   if (error) {
@@ -129,34 +154,54 @@ export default function MermaidDiagram({
   }
 
   // A new chart replaces the SVG, so ignore an element that is no longer on the page.
-  const explanation = active?.element.isConnected
-    ? explanations?.nodes.find((node) => node.nodeId === active.nodeId)
-    : undefined;
+  const find = (node: typeof active) =>
+    node?.element.isConnected ? explanations?.nodes.find((item) => item.nodeId === node.nodeId) : undefined;
+  const cardExplanation = find(active);
+  const panelExplanation = find(selected);
 
   return (
-    <>
+    <div className={panelExplanation ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-6' : undefined}>
       <div
         ref={container}
         className="flowchart overflow-auto [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
-        onPointerOver={(e) => e.pointerType === 'mouse' && openFrom(e.target)}
+        onPointerOver={(e) => e.pointerType === 'mouse' && openCard(e.target)}
         onPointerOut={(e) => e.pointerType === 'mouse' && closeSoon()}
-        onClick={(e) => openFrom(e.target)}
-        onFocus={(e) => openFrom(e.target)}
+        onClick={(e) => {
+          // Touch has no hover, so a tap shows the card, which has a button for the panel.
+          if ((e.nativeEvent as PointerEvent).pointerType === 'touch') openCard(e.target);
+          else openPanel(explainedNode(e.target));
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          openPanel(explainedNode(e.target));
+        }}
+        onFocus={(e) => openCard(e.target)}
         onBlur={closeSoon}
         dangerouslySetInnerHTML={html}
       />
-      {active && explanation && explanations && (
+      {active && cardExplanation && explanations && (
         <NodeCard
           key={active.nodeId}
           anchor={active.element}
           label={active.element.textContent?.trim() ?? ''}
-          explanation={explanation}
+          explanation={cardExplanation}
           conceptName={explanations.concept.name}
-          source={inferred?.find((step) => step.nodeId === active.nodeId)}
+          onOpen={() => openPanel(active)}
           onPointerEnter={keepOpen}
           onPointerLeave={closeSoon}
         />
       )}
-    </>
+      {selected && panelExplanation && explanations && (
+        <NodePanel
+          key={selected.nodeId}
+          label={selected.element.textContent?.trim() ?? ''}
+          explanation={panelExplanation}
+          conceptName={explanations.concept.name}
+          source={inferred?.find((step) => step.nodeId === selected.nodeId)}
+          onClose={() => setSelected(null)}
+        />
+      )}
+    </div>
   );
 }

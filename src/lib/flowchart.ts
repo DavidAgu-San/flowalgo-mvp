@@ -4,9 +4,13 @@ export type NodeExplanation = {
   nodeId: string;
   /** "definition" for a term or concept, "context" for an action or decision. */
   kind: 'definition' | 'context';
-  /** The definition or context itself. */
+  /** What the student most needs first: what it means, or how it fits the main concept. */
+  lead: 'meaning' | 'role';
+  /** Short version of the lead, shown on hover. */
+  brief: string;
+  /** The full definition or context. May have several paragraphs. */
   detail: string;
-  /** How this component fits the main concept. */
+  /** The full account of how this component fits the main concept. */
   role: string;
 };
 

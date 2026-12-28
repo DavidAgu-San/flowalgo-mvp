@@ -379,7 +379,7 @@ function ConceptBar({ state, onRetry }: { state?: ExplanationState; onRetry: () 
           <p className="text-gray-700">
             <span className="font-bold text-navy-900">{state.data.concept.name}.</span> {state.data.concept.description}
           </p>
-          <p className="mt-1">Hover over or tap any component to see what it means and how it fits in.</p>
+          <p className="mt-1">Hover over or tap any component for the key point. Click it for the full explanation.</p>
         </>
       ) : state?.status === 'error' ? (
         <p>

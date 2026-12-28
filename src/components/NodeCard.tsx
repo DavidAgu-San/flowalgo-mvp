@@ -1,7 +1,11 @@
 'use client';
 
 import { useLayoutEffect, useRef } from 'react';
-import type { InferredStep, NodeExplanation } from '@/lib/flowchart';
+import type { NodeExplanation } from '@/lib/flowchart';
+
+export function meaningHeading(explanation: NodeExplanation): string {
+  return explanation.kind === 'definition' ? 'Definition' : 'Context';
+}
 
 const GAP = 12;
 const MARGIN = 8;
@@ -26,7 +30,7 @@ export default function NodeCard({
   label,
   explanation,
   conceptName,
-  source,
+  onOpen,
   onPointerEnter,
   onPointerLeave,
 }: {
@@ -34,7 +38,7 @@ export default function NodeCard({
   label: string;
   explanation: NodeExplanation;
   conceptName: string;
-  source?: InferredStep;
+  onOpen: () => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
 }) {
@@ -67,15 +71,13 @@ export default function NodeCard({
       className="fixed z-10 max-h-[calc(100vh-1rem)] w-80 max-w-[calc(100vw-1rem)] overflow-auto rounded-md border border-gray-200 bg-white p-4 text-sm leading-6 text-gray-700 shadow-xl"
     >
       <p className="font-bold text-navy-900">{label}</p>
-      <p className="mt-3 font-medium text-gray-900">{explanation.kind === 'definition' ? 'Definition' : 'Context'}</p>
-      <p>{explanation.detail}</p>
-      <p className="mt-3 font-medium text-gray-900">How it fits into {conceptName}</p>
-      <p>{explanation.role}</p>
-      {source && (
-        <p className="mt-3 border-t border-gray-200 pt-3 text-xs leading-5 text-gray-500">
-          From your syllabus, p. {source.page}: &ldquo;{source.quote}&rdquo;
-        </p>
-      )}
+      <p className="mt-2 font-medium text-gray-900">
+        {explanation.lead === 'meaning' ? meaningHeading(explanation) : `How it fits into ${conceptName}`}
+      </p>
+      <p>{explanation.brief}</p>
+      <button type="button" onClick={onOpen} className="mt-2 text-brand underline underline-offset-2">
+        Full explanation
+      </button>
     </div>
   );
 }
