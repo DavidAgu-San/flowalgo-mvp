@@ -1,11 +1,8 @@
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
-
-// Reads ANTHROPIC_API_KEY from .env.local automatically.
-const anthropic = new Anthropic();
-
-const MODEL = process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5';
+import { MODEL, anthropic, claudeErrorResponse } from '@/lib/claude';
+import { hasNode } from '@/lib/flowchart';
 
 // Keep in sync with the client-side check in page.tsx.
 // 3 MB of PDF is ~4 MB once base64-encoded, under Vercel's 4.5 MB request-body limit.
@@ -126,24 +123,13 @@ export async function POST(req: Request) {
     const { mermaid, summary, inferred } = response.parsed_output;
 
     // Keep only entries whose node ID really exists in the chart.
-    const valid = inferred.filter(
-      (item) => /^\w+$/.test(item.nodeId) && new RegExp(`(^|[^\\w])${item.nodeId}\\s*[\\[\\{\\(]`, 'm').test(mermaid),
-    );
+    const valid = inferred.filter((item) => hasNode(mermaid, item.nodeId));
     const styled = valid.length
       ? `${mermaid.trimEnd()}\n  ${INFERRED_STYLE}\n  class ${valid.map((item) => item.nodeId).join(',')} inferred`
       : mermaid;
 
     return Response.json({ mermaid: styled, summary, inferred: valid });
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError) {
-      return Response.json({ error: 'Invalid ANTHROPIC_API_KEY. Check .env.local.' }, { status: 500 });
-    }
-    if (error instanceof Anthropic.RateLimitError) {
-      return Response.json({ error: 'Rate limited. Wait a moment and try again.' }, { status: 429 });
-    }
-    if (error instanceof Anthropic.APIError) {
-      return Response.json({ error: `Claude API error ${error.status}: ${error.message}` }, { status: 502 });
-    }
-    throw error;
+    return claudeErrorResponse(error);
   }
 }
