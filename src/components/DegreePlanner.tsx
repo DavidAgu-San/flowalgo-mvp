@@ -1,9 +1,10 @@
 'use client';
 
 import { Route as RouteIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import MermaidDiagram from '@/components/MermaidDiagram';
 import PortalCard from '@/components/portal/PortalCard';
+import SaveStatus, { type SaveState } from '@/components/SaveStatus';
 import {
   PlanError,
   SEASONS,
@@ -20,14 +21,18 @@ import {
   type Calendar,
   type Plan,
   type PlanSettings,
-  type Requirements,
+  type SavedPlan,
   type Season,
   type Term,
 } from '@/lib/degree';
 import { DEGREE_EXAMPLE } from '@/lib/degreeExample';
+import { savedPlans } from '@/lib/savedWorkClient';
+import { SAVING_ENABLED } from '@/lib/useAccount';
 
 const YEARS = ['First year', 'Sophomore', 'Junior', 'Senior'];
 const OVERVIEW = 'overview';
+// Long enough that a run of quick changes is saved once.
+const SAVE_DELAY_MS = 800;
 
 const FIELD =
   'w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20';
@@ -40,23 +45,41 @@ function nextTerm(today: Date, calendar: Calendar, seasons: Season[]): Term {
   return termAt({ season, year: today.getFullYear() }, 1, seasons);
 }
 
-export default function DegreePlanner() {
-  const [major, setMajor] = useState('');
-  const [minor, setMinor] = useState('');
-  const [completed, setCompleted] = useState('');
-  const [text, setText] = useState('');
+/** `initial` is a plan to reopen. Give each plan its own key: it is only read once. */
+export default function DegreePlanner({
+  initial,
+  initialSaved,
+  accountId,
+  onSignIn,
+  onPlan,
+  onSaved,
+}: {
+  initial: SavedPlan | null;
+  initialSaved: boolean;
+  /** Undefined when nobody is signed in. */
+  accountId?: string;
+  onSignIn?: () => void;
+  /** Called with the plan on screen, each time it changes. */
+  onPlan: (plan: SavedPlan) => void;
+  onSaved: (plan: SavedPlan) => void;
+}) {
+  const [major, setMajor] = useState(initial?.major ?? '');
+  const [minor, setMinor] = useState(initial?.minor ?? '');
+  const [completed, setCompleted] = useState(initial?.completedText ?? '');
+  const [text, setText] = useState(initial?.requirementsText ?? '');
 
   const [today] = useState(() => new Date());
-  const [year, setYear] = useState(3);
-  const [calendar, setCalendar] = useState<Calendar>('semesters');
-  const [summer, setSummer] = useState(false);
+  const [year, setYear] = useState(initial?.settings.year ?? 3);
+  const [calendar, setCalendar] = useState<Calendar>(initial?.settings.calendar ?? 'semesters');
+  const [summer, setSummer] = useState(initial?.settings.summer ?? false);
   // Null means the default: the next term, and graduating at the end of the fourth year.
-  const [chosenStart, setStart] = useState<Term | null>(null);
-  const [chosenTarget, setTarget] = useState<Term | null>(null);
-  const [maxCredits, setMaxCredits] = useState(15);
+  const [chosenStart, setStart] = useState<Term | null>(initial?.settings.start ?? null);
+  const [chosenTarget, setTarget] = useState<Term | null>(initial?.settings.target ?? null);
+  const [maxCredits, setMaxCredits] = useState(initial?.settings.maxCredits ?? 15);
 
-  // The names are kept with the result, so editing the form doesn't relabel an old plan.
-  const [read, setRead] = useState<{ requirements: Requirements; major: string; minor: string } | null>(null);
+  // What the student entered is kept with the result, so editing the form doesn't change an old plan.
+  const [read, setRead] = useState<Omit<SavedPlan, 'settings'> | null>(initial);
+  const [saveState, setSaveState] = useState<SaveState | undefined>(initialSaved ? { status: 'saved' } : undefined);
   const [view, setView] = useState(OVERVIEW);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -83,6 +106,37 @@ export default function DegreePlanner() {
     }
   }, [read, settingsKey]);
 
+  const plan = useMemo<SavedPlan | null>(
+    () => (read ? { ...read, settings: { ...JSON.parse(settingsKey), year } } : null),
+    [read, settingsKey, year],
+  );
+  // The last version that reached the account, to skip saves that would change nothing.
+  const lastSaved = useRef(initialSaved && initial ? versionKey(initial) : '');
+
+  async function save(version: SavedPlan) {
+    setSaveState({ status: 'saving' });
+    try {
+      await savedPlans.save(version);
+      lastSaved.current = versionKey(version);
+      setSaveState({ status: 'saved' });
+      onSaved(version);
+    } catch (err) {
+      setSaveState({ status: 'error', message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  const events = useRef({ save, onPlan });
+  useEffect(() => {
+    events.current = { save, onPlan };
+  });
+  useEffect(() => {
+    if (!plan) return;
+    events.current.onPlan(plan);
+    if (!accountId || versionKey(plan) === lastSaved.current) return;
+    const timer = setTimeout(() => void events.current.save(plan), SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [plan, accountId]);
+
   async function findRoutes() {
     setLoading(true);
     setError('');
@@ -94,7 +148,15 @@ export default function DegreePlanner() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? 'Something went wrong.');
-      setRead({ requirements: data, major: major.trim(), minor: minor.trim() });
+      setRead({
+        id: crypto.randomUUID(),
+        requirements: data,
+        major: major.trim(),
+        minor: minor.trim(),
+        completedText: completed.trim(),
+        requirementsText: text.trim(),
+      });
+      setSaveState(undefined);
       setView(OVERVIEW);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -199,15 +261,30 @@ export default function DegreePlanner() {
           <div className="flex h-64 items-center justify-center rounded border border-dashed border-gray-300 p-6 text-center text-gray-500">
             Paste your requirements above and click Find Routes.
           </div>
-        ) : planned.plan ? (
-          <Routes plan={planned.plan} settings={planned.settings} other={read.requirements.other} view={view} onView={setView} />
         ) : (
-          <p className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-700">{planned.message}</p>
+          <>
+            {SAVING_ENABLED && plan && (accountId || onSignIn) && (
+              <SaveStatus
+                what="plan"
+                state={saveState}
+                signedIn={Boolean(accountId)}
+                onSignIn={() => onSignIn?.()}
+                onSave={() => save(plan)}
+              />
+            )}
+            {planned.plan ? (
+              <Routes plan={planned.plan} settings={planned.settings} other={read.requirements.other} view={view} onView={setView} />
+            ) : (
+              <p className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-700">{planned.message}</p>
+            )}
+          </>
         )}
       </PortalCard>
     </div>
   );
 }
+
+const versionKey = ({ id, settings }: SavedPlan) => JSON.stringify([id, settings]);
 
 function Routes({
   plan,

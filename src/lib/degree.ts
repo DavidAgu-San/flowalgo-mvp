@@ -610,3 +610,21 @@ export function overviewChart(plan: Plan, settings: PlanSettings): Chart {
     },
   };
 }
+
+// --- Saved plans -------------------------------------------------------------
+
+/** Holds the terms themselves, not "next term", so a plan reopened later doesn't shift. */
+export type SavedSettings = Omit<PlanSettings, 'major' | 'minor'> & { year: number };
+
+/** Everything needed to reopen a plan without asking Claude again. */
+export type SavedPlan = {
+  id: string;
+  major: string;
+  minor: string;
+  requirementsText: string;
+  completedText: string;
+  requirements: Requirements;
+  settings: SavedSettings;
+};
+
+export type SavedPlanSummary = Pick<SavedPlan, 'id' | 'major' | 'minor' | 'settings'> & { createdAt: string };

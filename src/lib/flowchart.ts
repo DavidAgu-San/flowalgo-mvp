@@ -23,3 +23,26 @@ export type Explanations = {
 export function hasNode(mermaid: string, nodeId: string): boolean {
   return /^\w+$/.test(nodeId) && new RegExp(`(^|[^\\w])${nodeId}\\s*[\\[\\{\\(]`, 'm').test(mermaid);
 }
+
+/** A chart in the student's History list. */
+export type SavedChartSummary = {
+  id: string;
+  title: string;
+  summary: string;
+  pdfName: string | null;
+  inferredCount: number;
+  createdAt: string;
+};
+
+/** Everything needed to reopen a chart without asking Claude again. */
+export type SavedChart = {
+  id: string;
+  title: string;
+  notes: string;
+  mermaid: string;
+  summary: string;
+  inferred: InferredStep[];
+  pdfName: string | null;
+  explanations: Explanations | null;
+  createdAt: string;
+};

@@ -12,8 +12,15 @@ const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join('; ');
 
+// Sign-in and saving stay hidden until the database is connected. Read at build
+// time, so connecting it takes effect on the next deploy.
+const savingEnabled = Boolean(
+  process.env.DATABASE_URL && process.env.NEON_AUTH_BASE_URL && process.env.NEON_AUTH_COOKIE_SECRET,
+);
+
 const nextConfig: NextConfig = {
   /* config options here */
+  env: { SAVING_ENABLED: savingEnabled ? 'true' : '' },
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,

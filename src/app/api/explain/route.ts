@@ -3,7 +3,7 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { MODEL, anthropic, claudeErrorResponse } from '@/lib/claude';
 import { hasNode } from '@/lib/flowchart';
-import { MAX_NOTES_CHARS } from '@/lib/limits';
+import { MAX_CHART_CHARS, MAX_NOTES_CHARS, MAX_QUOTES_CHARS } from '@/lib/limits';
 
 // Separate from /api/generate so the chart appears without waiting for the
 // explanations, and a failure here never costs the student their chart.
@@ -56,10 +56,6 @@ const ExplanationsSchema = z.object({
 });
 
 // The chart and quotes come back from the browser, so they need limits too.
-// Both are well above what /api/generate returns for notes of the longest allowed length.
-const MAX_CHART_CHARS = 40_000;
-const MAX_QUOTES_CHARS = 40_000;
-
 const RequestSchema = z.object({
   notes: z.string().trim().min(1).max(MAX_NOTES_CHARS),
   mermaid: z.string().trim().min(1).max(MAX_CHART_CHARS),
