@@ -537,6 +537,14 @@ export default function Home() {
         )}
       </main>
 
+      {/* Google's sign-in settings need this link on the home page. A new tab keeps unsaved work open. */}
+      <footer className="px-4 pb-8 text-center text-sm text-gray-500">
+        FlowAlgo turns notes into flowcharts with Claude.{' '}
+        <a href="/privacy" target="_blank" className="text-brand underline underline-offset-2">
+          Privacy
+        </a>
+      </footer>
+
       {menuOpen && (
         <div className="fixed inset-0 z-20 flex" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="w-72 max-w-[85vw] bg-white p-4 shadow-xl">
