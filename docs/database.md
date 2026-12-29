@@ -5,10 +5,10 @@ Students who sign in with Google get their flowcharts and degree plans saved to 
 ## Set up
 
 1. **Install Neon.** In Vercel, install Neon from the Marketplace. Choose the **Free** plan and leave **Auth** on. Connect it to the project for **Production** only, and leave **Create database branch for deployment** off: those branches copy students' real notes into test deployments.
-2. **Create the tables.** Open the database in Neon, go to **SQL Editor**, paste `db/schema.sql`, and run it.
+2. **Create the tables.** On the database's page in Vercel, click **Open in Neon**, go to **SQL Editor**, paste `db/schema.sql`, and run it. Vercel's own query editor refuses this file.
 3. **Create a Google sign-in client.** In Google Cloud, create an OAuth client of type **Web application**. Choose the **External** audience, and publish the app so that people other than listed test users can sign in. The client's authorized redirect URI is the value of `NEON_AUTH_BASE_URL` followed by `/callback/google`.
 4. **Give it to Neon.** In Neon, under **Settings > Auth**, replace the shared Google keys with your client ID and secret (remove the Google provider, then add it again). The shared ones are for development only. Under **Domains**, add the site's address with `https://` and no slash at the end.
-5. **Add one secret in Vercel.** Set `NEON_AUTH_COOKIE_SECRET` for Production to a random string of at least 32 characters, e.g. from `openssl rand -base64 32`. Neon sets `DATABASE_URL` and `NEON_AUTH_BASE_URL` itself.
+5. **Add one secret in Vercel.** Set `NEON_AUTH_COOKIE_SECRET` for Production to a random string of at least 32 characters, e.g. from `openssl rand -base64 32`, or the result of `select gen_random_uuid()::text || gen_random_uuid()::text` in Neon's SQL Editor. Neon sets `DATABASE_URL` and `NEON_AUTH_BASE_URL` itself.
 6. **Redeploy.** The app checks these settings when it builds.
 
 If a Vercel Firewall rule limits `/api/`, narrow it to the routes that call Claude: `/api/generate`, `/api/explain`, and `/api/requirements`. Signing in and opening saved work would use up the same allowance.
