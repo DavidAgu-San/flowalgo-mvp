@@ -6,6 +6,8 @@ import { LogoMark } from '@/components/portal/PortalHeader';
 // Google's sign-in settings link here. Update it in the same pull request as any change
 // to what the app stores or sends.
 
+const CONTACT_EMAIL = 'd.a-santos.2023@mymail.jcsu.edu';
+
 export const metadata: Metadata = {
   title: 'Privacy | FlowAlgo',
   description: 'What FlowAlgo stores, what it sends to Claude, and how to delete it.',
@@ -94,6 +96,13 @@ export default function PrivacyPage() {
             You can remove FlowAlgo&apos;s access in your{' '}
             <External href="https://myaccount.google.com/connections">Google Account</External>. That doesn&apos;t delete
             your saved work, so delete it here first.
+          </p>
+          <p>
+            To have your account and everything saved in it deleted, or to ask a question about your data, email{' '}
+            <a href={`mailto:${CONTACT_EMAIL}`} className="break-words text-brand underline underline-offset-2">
+              {CONTACT_EMAIL}
+            </a>
+            .
           </p>
         </Section>
       </main>
