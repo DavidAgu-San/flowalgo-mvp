@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 
-export const TABS = ['Home', 'Templates', 'History', 'Help'] as const;
+export const TABS = ['Home', 'Degree Routes', 'Templates', 'History', 'Help'] as const;
 export type Tab = (typeof TABS)[number];
 
 export default function TabNav({

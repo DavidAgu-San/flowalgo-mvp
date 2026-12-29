@@ -2,6 +2,7 @@
 
 import { BookOpen, Code2, Copy, Download, FileText, List, Paperclip, RotateCcw, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import DegreePlanner from '@/components/DegreePlanner';
 import HistoryTab, { type HistoryEntry } from '@/components/HistoryTab';
 import MermaidDiagram from '@/components/MermaidDiagram';
 import PortalCard, { ActionTile } from '@/components/portal/PortalCard';
@@ -44,6 +45,7 @@ function readAsBase64(file: File): Promise<string> {
 export default function Home() {
   const [tab, setTab] = useState<Tab>('Home');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [plannerOpened, setPlannerOpened] = useState(false);
 
   const [notes, setNotes] = useState(TEMPLATES[0].notes);
   const [result, setResult] = useState<Result | null>(null);
@@ -87,6 +89,7 @@ export default function Home() {
 
   function goTo(next: Tab) {
     setTab(next);
+    if (next === 'Degree Routes') setPlannerOpened(true);
     setMenuOpen(false);
     // Only asked for when History is opened, to let the database sleep.
     if (next === 'History' && account) void loadSavedList();
@@ -447,6 +450,13 @@ export default function Home() {
                 <EmptyState text="Paste notes above and click Generate Flowchart." tall />
               )}
             </PortalCard>
+          </div>
+        )}
+
+        {/* Stays mounted once opened, so switching tabs doesn't lose the plan. */}
+        {plannerOpened && (
+          <div hidden={tab !== 'Degree Routes'}>
+            <DegreePlanner />
           </div>
         )}
 
