@@ -3,6 +3,7 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { MODEL, anthropic, claudeErrorResponse } from '@/lib/claude';
 import { hasNode } from '@/lib/flowchart';
+import { MAX_NOTES_CHARS } from '@/lib/limits';
 
 // Separate from /api/generate so the chart appears without waiting for the
 // explanations, and a failure here never costs the student their chart.
@@ -54,16 +55,24 @@ const ExplanationsSchema = z.object({
   ),
 });
 
+// The chart and quotes come back from the browser, so they need limits too.
+// Both are well above what /api/generate returns for notes of the longest allowed length.
+const MAX_CHART_CHARS = 40_000;
+const MAX_QUOTES_CHARS = 40_000;
+
 const RequestSchema = z.object({
-  notes: z.string().trim().min(1),
-  mermaid: z.string().trim().min(1),
-  inferred: z.array(z.object({ nodeId: z.string(), quote: z.string() })).default([]),
+  notes: z.string().trim().min(1).max(MAX_NOTES_CHARS),
+  mermaid: z.string().trim().min(1).max(MAX_CHART_CHARS),
+  inferred: z
+    .array(z.object({ nodeId: z.string(), quote: z.string() }))
+    .refine((items) => JSON.stringify(items).length <= MAX_QUOTES_CHARS)
+    .default([]),
 });
 
 export async function POST(req: Request) {
   const body = RequestSchema.safeParse(await req.json().catch(() => null));
   if (!body.success) {
-    return Response.json({ error: 'Notes and a flowchart are required.' }, { status: 400 });
+    return Response.json({ error: 'Notes and a flowchart are required, and must not be too long.' }, { status: 400 });
   }
   const { notes, mermaid, inferred } = body.data;
 

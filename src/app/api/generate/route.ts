@@ -3,6 +3,8 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { MODEL, anthropic, claudeErrorResponse } from '@/lib/claude';
 import { hasNode } from '@/lib/flowchart';
+import { MAX_NOTES_CHARS } from '@/lib/limits';
+import { countPdfPages } from '@/lib/pdf';
 
 // Keep in sync with the client-side check in page.tsx.
 // 3 MB of PDF is ~4 MB once base64-encoded, under Vercel's 4.5 MB request-body limit.
@@ -56,17 +58,24 @@ const FlowchartSchema = z.object({
 // (not by the model) so the chart and the sources panel always agree.
 const INFERRED_STYLE = 'classDef inferred fill:#fff8db,stroke:#b8860b,stroke-width:2px,stroke-dasharray:5 3';
 
-/** Rough page count from the raw PDF. Returns 0 if the page objects are compressed and can't be counted. */
-function countPdfPages(bytes: Buffer): number {
-  return bytes.toString('latin1').match(/\/Type\s*\/Page(?!s)/g)?.length ?? 0;
-}
+const NOTES_MISSING = 'Please paste some process notes first.';
+
+const RequestSchema = z.object({
+  notes: z
+    .string(NOTES_MISSING)
+    .trim()
+    .min(1, NOTES_MISSING)
+    .max(MAX_NOTES_CHARS, `Notes are limited to ${MAX_NOTES_CHARS.toLocaleString('en-US')} characters.`),
+  // Base64 is 4 characters for every 3 bytes. The exact size is checked after decoding.
+  pdf: z.string('The attached file is not a valid PDF.').max(Math.ceil(MAX_PDF_BYTES / 3) * 4, 'The PDF is larger than 3 MB.').optional(),
+});
 
 export async function POST(req: Request) {
-  const { notes, pdf } = (await req.json()) as { notes?: string; pdf?: string };
-
-  if (!notes?.trim()) {
-    return Response.json({ error: 'Please paste some process notes first.' }, { status: 400 });
+  const body = RequestSchema.safeParse((await req.json().catch(() => null)) ?? {});
+  if (!body.success) {
+    return Response.json({ error: body.error.issues[0].message }, { status: 400 });
   }
+  const { notes, pdf } = body.data;
 
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];
 
@@ -78,12 +87,19 @@ export async function POST(req: Request) {
     if (bytes.length > MAX_PDF_BYTES) {
       return Response.json({ error: 'The PDF is larger than 3 MB.' }, { status: 413 });
     }
-    if (countPdfPages(bytes) > MAX_PDF_PAGES) {
+    const pages = countPdfPages(bytes);
+    if (pages === 0) {
+      return Response.json(
+        { error: 'Could not read the pages of that PDF. Try exporting it again without a password.' },
+        { status: 400 },
+      );
+    }
+    if (pages > MAX_PDF_PAGES) {
       return Response.json({ error: `The PDF has more than ${MAX_PDF_PAGES} pages.` }, { status: 413 });
     }
     content.push({
       type: 'document',
-      source: { type: 'base64', media_type: 'application/pdf', data: pdf },
+      source: { type: 'base64', media_type: 'application/pdf', data: bytes.toString('base64') },
       title: 'Reference document',
       // Caches system prompt + PDF, so later charts using the same syllabus
       // (within ~5 minutes) read it at a tenth of the input price.
