@@ -2,6 +2,7 @@
 
 import { CircleHelp, History, Menu } from 'lucide-react';
 import { useState } from 'react';
+import type { Account } from '@/lib/useAccount';
 
 const TIPS = [
   'Welcome to FlowAlgo! Paste process notes and get a flowchart in seconds.',
@@ -66,12 +67,17 @@ export default function PortalHeader({
   onMenu,
   onHistory,
   onHelp,
-  initial,
+  account,
+  onSignIn,
+  onSignOut,
 }: {
   onMenu: () => void;
   onHistory: () => void;
   onHelp: () => void;
-  initial: string;
+  account: Account | null;
+  /** Left out when signing in isn't possible or already done. */
+  onSignIn?: () => void;
+  onSignOut: () => void;
 }) {
   const [tip, setTip] = useState(0);
 
@@ -97,9 +103,26 @@ export default function PortalHeader({
           <button type="button" onClick={onHelp} aria-label="Help" className="rounded p-2 text-white hover:bg-white/10">
             <CircleHelp className="size-7" />
           </button>
-          <span className="flex size-12 items-center justify-center rounded-full bg-sky-300 text-xl font-medium text-navy-900">
-            {initial}
-          </span>
+          {account && (
+            <>
+              <button type="button" onClick={onSignOut} className="rounded p-2 text-sm text-white hover:bg-white/10">
+                Sign out
+              </button>
+              <span
+                title={account.email}
+                aria-label={`Signed in as ${account.email}`}
+                role="img"
+                className="flex size-12 items-center justify-center rounded-full bg-sky-300 text-xl font-medium text-navy-900"
+              >
+                {(account.name || account.email).charAt(0).toUpperCase()}
+              </span>
+            </>
+          )}
+          {onSignIn && (
+            <button type="button" onClick={onSignIn} className="rounded bg-white px-4 py-2 text-sm font-medium text-navy-900 hover:bg-gray-100">
+              Sign in
+            </button>
+          )}
         </div>
       </div>
 

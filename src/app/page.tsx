@@ -1,20 +1,33 @@
 'use client';
 
 import { BookOpen, Code2, Copy, Download, FileText, List, Paperclip, RotateCcw, Sparkles, X } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import HistoryTab, { type HistoryEntry } from '@/components/HistoryTab';
 import MermaidDiagram from '@/components/MermaidDiagram';
 import PortalCard, { ActionTile } from '@/components/portal/PortalCard';
 import PortalHeader from '@/components/portal/PortalHeader';
 import TabNav, { TABS, type Tab } from '@/components/portal/TabNav';
-import type { Explanations, InferredStep } from '@/lib/flowchart';
+import type { Explanations, InferredStep, SavedChartSummary } from '@/lib/flowchart';
 import { MAX_NOTES_CHARS } from '@/lib/limits';
+import { savedCharts } from '@/lib/savedChartsClient';
 import { TEMPLATES } from '@/lib/templates';
+import { keepUnsavedCharts, takeUnsavedCharts } from '@/lib/unsavedCharts';
+import { SAVING_ENABLED, signInWithGoogle, signOut, useAccount } from '@/lib/useAccount';
 
 // Keep in sync with MAX_PDF_BYTES in api/generate/route.ts.
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
 
-type Result = { id: number; notes: string; mermaid: string; summary: string; inferred: InferredStep[] };
-type HistoryItem = Result & { title: string; createdAt: Date; pdfName?: string };
+type Result = {
+  id: string;
+  title: string;
+  notes: string;
+  mermaid: string;
+  summary: string;
+  inferred: InferredStep[];
+  pdfName?: string;
+  createdAt: string;
+};
+type SaveState = { status: 'saving' } | { status: 'saved' } | { status: 'error'; message: string };
 type ExplanationState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; data: Explanations };
 type Attachment = { name: string; data: string };
 
@@ -35,13 +48,19 @@ export default function Home() {
   const [notes, setNotes] = useState(TEMPLATES[0].notes);
   const [result, setResult] = useState<Result | null>(null);
   // Keyed by result ID, so reopening a chart from History doesn't ask Claude again.
-  const [explanations, setExplanations] = useState<Record<number, ExplanationState>>({});
+  const [explanations, setExplanations] = useState<Record<string, ExplanationState>>({});
   const [svg, setSvg] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+  // Charts made on this page, saved or not.
+  const [history, setHistory] = useState<Result[]>([]);
+  const { account, pending: accountPending } = useAccount();
+  const [saves, setSaves] = useState<Record<string, SaveState>>({});
+  // The student's saved charts. Null until History is opened.
+  const [savedList, setSavedList] = useState<SavedChartSummary[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
   const [pdf, setPdf] = useState<Attachment | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -69,7 +88,76 @@ export default function Home() {
   function goTo(next: Tab) {
     setTab(next);
     setMenuOpen(false);
+    // Only asked for when History is opened, to let the database sleep.
+    if (next === 'History' && account) void loadSavedList();
   }
+
+  const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+  async function loadSavedList() {
+    setHistoryError('');
+    try {
+      setSavedList(await savedCharts.list());
+    } catch (err) {
+      setHistoryError(messageOf(err));
+      setSavedList((list) => list ?? []);
+    }
+  }
+
+  /** Saves the chart to the student's account. Returns whether it worked. */
+  const save = useCallback(async (chart: Result, data?: Explanations): Promise<boolean> => {
+    const update = (state: SaveState) => setSaves((all) => ({ ...all, [chart.id]: state }));
+    update({ status: 'saving' });
+    try {
+      await savedCharts.save({ ...chart, explanations: data });
+      update({ status: 'saved' });
+      return true;
+    } catch (err) {
+      update({ status: 'error', message: err instanceof Error ? err.message : String(err) });
+      return false;
+    }
+  }, []);
+
+  const readyExplanations = (id: string): Explanations | undefined => {
+    const state = explanations[id];
+    return state?.status === 'ready' ? state.data : undefined;
+  };
+
+  async function signIn() {
+    keepUnsavedCharts(history.map((chart) => ({ ...chart, explanations: readyExplanations(chart.id) })));
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      takeUnsavedCharts();
+      setError(messageOf(err));
+      setHistoryError(messageOf(err));
+    }
+  }
+
+  // Back from Google: show the charts made before signing in, and save them.
+  const signedIn = Boolean(account);
+  useEffect(() => {
+    if (accountPending) return;
+    async function restore() {
+      const kept = takeUnsavedCharts();
+      if (kept.length === 0) return;
+      const charts = kept.map((chart) => ({ ...chart, createdAt: new Date().toISOString() }));
+      setHistory((h) => [...h, ...charts]);
+      setExplanations((all) => ({
+        ...all,
+        ...Object.fromEntries(
+          // Explanations that weren't finished are offered again, not requested again: each request costs credit.
+          kept.map((chart) => [chart.id, chart.explanations ? { status: 'ready', data: chart.explanations } : { status: 'error' }]),
+        ),
+      }));
+      setResult((current) => current ?? charts[0]);
+      setNotes(charts[0].notes);
+      if (!signedIn) return;
+      // Oldest first, so History keeps their order.
+      for (const chart of [...charts].reverse()) await save(chart, kept.find((k) => k.id === chart.id)?.explanations);
+    }
+    void restore();
+  }, [accountPending, signedIn, save]);
 
   function startOver() {
     setNotes('');
@@ -81,9 +169,11 @@ export default function Home() {
     goTo('Home');
   }
 
-  async function explain({ id, notes, mermaid, inferred }: Result) {
-    const save = (state: ExplanationState) => setExplanations((all) => ({ ...all, [id]: state }));
-    save({ status: 'loading' });
+  /** Writes the explanations and, if the chart gets saved, adds them to it. */
+  async function explain({ id, notes, mermaid, inferred }: Result, saved: Promise<boolean>) {
+    const show = (state: ExplanationState) => setExplanations((all) => ({ ...all, [id]: state }));
+    show({ status: 'loading' });
+    let data: Explanations;
     try {
       const response = await fetch('/api/explain', {
         method: 'POST',
@@ -91,10 +181,29 @@ export default function Home() {
         body: JSON.stringify({ notes, mermaid, inferred }),
       });
       if (!response.ok) throw new Error(`Explain request failed: ${response.status}`);
-      save({ status: 'ready', data: await response.json() });
+      data = await response.json();
+      show({ status: 'ready', data });
     } catch (err) {
       console.error(err);
-      save({ status: 'error' });
+      show({ status: 'error' });
+      return;
+    }
+    if (!(await saved)) return;
+    try {
+      await savedCharts.saveExplanations(id, data);
+    } catch (err) {
+      setSaves((all) => ({ ...all, [id]: { status: 'error', message: messageOf(err) } }));
+    }
+  }
+
+  /** Saves again after a failure. The chart may already be there without its explanations. */
+  async function retrySave(chart: Result) {
+    const data = readyExplanations(chart.id);
+    if (!(await save(chart, data)) || !data) return;
+    try {
+      await savedCharts.saveExplanations(chart.id, data);
+    } catch (err) {
+      setSaves((all) => ({ ...all, [chart.id]: { status: 'error', message: messageOf(err) } }));
     }
   }
 
@@ -114,19 +223,20 @@ export default function Home() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? 'Something went wrong.');
-      const next: Result = { ...data, id: Date.now(), notes };
+      const next: Result = {
+        id: crypto.randomUUID(),
+        title: notes.trim().split('\n')[0].replace(/^[-\d.\s]+/, '').slice(0, 60),
+        notes,
+        mermaid: data.mermaid,
+        summary: data.summary,
+        inferred: data.inferred,
+        pdfName: pdf?.name,
+        createdAt: new Date().toISOString(),
+      };
       setSvg('');
       setResult(next);
-      void explain(next);
-      setHistory((h) => [
-        {
-          ...next,
-          pdfName: pdf?.name,
-          title: notes.trim().split('\n')[0].replace(/^[-\d.\s]+/, '').slice(0, 60),
-          createdAt: new Date(),
-        },
-        ...h,
-      ]);
+      setHistory((h) => [next, ...h]);
+      void explain(next, account ? save(next) : Promise.resolve(false));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -150,19 +260,83 @@ export default function Home() {
     setTimeout(() => setCopied(false), 1500);
   }
 
-  function openHistory(item: HistoryItem) {
-    setNotes(item.notes);
+  function show(chart: Result) {
+    setNotes(chart.notes);
     setSvg('');
-    setResult(item);
+    setResult(chart);
     goTo('Home');
   }
+
+  async function openHistory(entry: HistoryEntry) {
+    const here = history.find((chart) => chart.id === entry.id);
+    if (here) return show(here);
+    setHistoryError('');
+    try {
+      const { explanations: data, pdfName, ...chart } = await savedCharts.open(entry.id);
+      const opened = { ...chart, pdfName: pdfName ?? undefined };
+      setHistory((h) => [opened, ...h]);
+      setSaves((all) => ({ ...all, [chart.id]: { status: 'saved' } }));
+      setExplanations((all) => ({ ...all, [chart.id]: data ? { status: 'ready', data } : { status: 'error' } }));
+      show(opened);
+    } catch (err) {
+      setHistoryError(messageOf(err));
+    }
+  }
+
+  /** Forgets charts on this page, after they were deleted from the account. */
+  function forget(isGone: (id: string) => boolean) {
+    setHistory((h) => h.filter((chart) => !isGone(chart.id)));
+    setSavedList((list) => list?.filter((chart) => !isGone(chart.id)) ?? null);
+    if (result && isGone(result.id)) {
+      setResult(null);
+      setSvg('');
+    }
+  }
+
+  async function deleteHistory(entry: HistoryEntry) {
+    setHistoryError('');
+    try {
+      if (account) await savedCharts.remove(entry.id);
+      forget((id) => id === entry.id);
+    } catch (err) {
+      setHistoryError(messageOf(err));
+    }
+  }
+
+  async function deleteAllSaved() {
+    setHistoryError('');
+    try {
+      await savedCharts.removeAll();
+      const saved = new Set(savedList?.map((chart) => chart.id));
+      forget((id) => saved.has(id) || saves[id]?.status === 'saved');
+    } catch (err) {
+      setHistoryError(messageOf(err));
+    }
+  }
+
+  const savedIds = new Set(savedList?.map((chart) => chart.id));
+  const historyEntries: HistoryEntry[] = [
+    ...history
+      .filter((chart) => !savedIds.has(chart.id))
+      .map((chart) => ({
+        ...chart,
+        pdfName: chart.pdfName ?? null,
+        inferredCount: chart.inferred.length,
+        saved: saves[chart.id]?.status === 'saved',
+      })),
+    ...(savedList ?? []).map((chart) => ({ ...chart, saved: true })),
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const canSignIn = SAVING_ENABLED && !account && !accountPending;
 
   const explanation = result ? explanations[result.id] : undefined;
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <PortalHeader
-        initial="D"
+        account={account}
+        onSignIn={canSignIn ? signIn : undefined}
+        onSignOut={signOut}
         onMenu={() => setMenuOpen(true)}
         onHistory={() => goTo('History')}
         onHelp={() => goTo('Help')}
@@ -248,7 +422,15 @@ export default function Home() {
                 <div className="flex h-64 items-center justify-center text-gray-500">Drawing your flowchart…</div>
               ) : result ? (
                 <>
-                  <ConceptBar state={explanation} onRetry={() => explain(result)} />
+                  {SAVING_ENABLED && !accountPending && (
+                    <SaveStatus
+                      state={saves[result.id]}
+                      signedIn={signedIn}
+                      onSignIn={signIn}
+                      onSave={() => retrySave(result)}
+                    />
+                  )}
+                  <ConceptBar state={explanation} onRetry={() => explain(result, Promise.resolve(saves[result.id]?.status === 'saved'))} />
                   <MermaidDiagram
                     key={result.id}
                     chart={result.mermaid}
@@ -291,33 +473,17 @@ export default function Home() {
           </div>
         )}
 
-        {tab === 'History' &&
-          (history.length === 0 ? (
-            <PortalCard title="History" pinned={false}>
-              <EmptyState text="Flowcharts you generate in this session show up here." />
-            </PortalCard>
-          ) : (
-            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-              {history.map((item) => (
-                <PortalCard key={item.id} title={item.title || 'Untitled'} pinned={false} bodyClassName="flex flex-col">
-                  <p className="text-xs uppercase tracking-wider text-gray-500">
-                    {item.createdAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-                  </p>
-                  <p className="mt-2 line-clamp-4 flex-1 text-sm leading-6 text-gray-700">{item.summary}</p>
-                  {item.pdfName && (
-                    <p className="mt-2 flex items-center gap-1 truncate text-xs text-gray-500" title={item.pdfName}>
-                      <FileText className="size-3.5 shrink-0" />
-                      {item.pdfName}
-                      {item.inferred.length > 0 && ` · ${item.inferred.length} step${item.inferred.length === 1 ? '' : 's'} from syllabus`}
-                    </p>
-                  )}
-                  <button type="button" onClick={() => openHistory(item)} className="mt-4 self-start text-brand underline underline-offset-2">
-                    Open flowchart
-                  </button>
-                </PortalCard>
-              ))}
-            </div>
-          ))}
+        {tab === 'History' && (
+          <HistoryTab
+            entries={historyEntries}
+            status={!account ? 'session' : savedList ? 'ready' : 'loading'}
+            error={historyError}
+            onOpen={openHistory}
+            onDelete={deleteHistory}
+            onDeleteAll={deleteAllSaved}
+            onSignIn={canSignIn ? signIn : undefined}
+          />
+        )}
 
         {tab === 'Help' && (
           <div className="grid gap-6 md:grid-cols-2">
@@ -374,6 +540,43 @@ function EmptyState({ text, tall }: { text: string; tall?: boolean }) {
     <div className={`flex items-center justify-center rounded border border-dashed border-gray-300 p-6 text-center text-gray-500 ${tall ? 'h-64' : 'h-full min-h-40'}`}>
       {text}
     </div>
+  );
+}
+
+function SaveStatus({
+  state,
+  signedIn,
+  onSignIn,
+  onSave,
+}: {
+  state?: SaveState;
+  signedIn: boolean;
+  onSignIn: () => void;
+  onSave: () => void;
+}) {
+  const link = 'text-brand underline underline-offset-2';
+  return (
+    <p className="mb-3 text-sm text-gray-600" aria-live="polite">
+      {!signedIn ? (
+        <>
+          <button type="button" onClick={onSignIn} className={link}>
+            Sign in with Google
+          </button>{' '}
+          to save this flowchart. It disappears when you close or reload the page.
+        </>
+      ) : state?.status === 'saved' ? (
+        'Saved to your History.'
+      ) : state?.status === 'saving' ? (
+        'Saving…'
+      ) : (
+        <>
+          {state?.message ?? 'Not saved.'}{' '}
+          <button type="button" onClick={onSave} className={link}>
+            {state ? 'Try again' : 'Save it'}
+          </button>
+        </>
+      )}
+    </p>
   );
 }
 
