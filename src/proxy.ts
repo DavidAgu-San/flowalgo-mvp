@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 // An /api request is assumed to spend Anthropic credit unless its path is listed
 // here, so routes added later start with the strict limit.
-const NO_CREDIT_PATHS = ['/api/auth', '/api/flowcharts'];
+const NO_CREDIT_PATHS = ['/api/auth', '/api/flowcharts', '/api/degree-plans'];
 
 const WINDOW_MS = 10 * 60 * 1000;
 // A chart takes two requests: the chart and its explanations.

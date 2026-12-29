@@ -1,7 +1,7 @@
 'use client';
 
 import { FileText } from 'lucide-react';
-import { useState } from 'react';
+import ConfirmButton from '@/components/ConfirmButton';
 import PortalCard from '@/components/portal/PortalCard';
 import type { SavedChartSummary } from '@/lib/flowchart';
 
@@ -80,23 +80,5 @@ export default function HistoryTab({
         </div>
       )}
     </>
-  );
-}
-
-/** Asks once more before it acts. Moving away from it cancels. */
-function ConfirmButton({ label, confirm, onConfirm }: { label: string; confirm: string; onConfirm: () => void }) {
-  const [asking, setAsking] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        setAsking(!asking);
-        if (asking) onConfirm();
-      }}
-      onBlur={() => setAsking(false)}
-      className={`text-sm underline underline-offset-2 ${asking ? 'font-medium text-red-700' : 'text-gray-500'}`}
-    >
-      {asking ? confirm : label}
-    </button>
   );
 }

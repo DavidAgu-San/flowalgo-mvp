@@ -2,17 +2,19 @@
 
 import { BookOpen, Code2, Copy, Download, FileText, List, Paperclip, RotateCcw, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import DegreePlanner from '@/components/DegreePlanner';
+import DegreeTab from '@/components/DegreeTab';
 import HistoryTab, { type HistoryEntry } from '@/components/HistoryTab';
 import MermaidDiagram from '@/components/MermaidDiagram';
+import SaveStatus, { type SaveState } from '@/components/SaveStatus';
 import PortalCard, { ActionTile } from '@/components/portal/PortalCard';
 import PortalHeader from '@/components/portal/PortalHeader';
 import TabNav, { TABS, type Tab } from '@/components/portal/TabNav';
 import type { Explanations, InferredStep, SavedChartSummary } from '@/lib/flowchart';
 import { MAX_NOTES_CHARS } from '@/lib/limits';
-import { savedCharts } from '@/lib/savedChartsClient';
+import type { SavedPlan } from '@/lib/degree';
+import { savedCharts } from '@/lib/savedWorkClient';
 import { TEMPLATES } from '@/lib/templates';
-import { keepUnsavedCharts, takeUnsavedCharts } from '@/lib/unsavedCharts';
+import { keepUnsavedWork, takeUnsavedWork } from '@/lib/unsavedWork';
 import { SAVING_ENABLED, signInWithGoogle, signOut, useAccount } from '@/lib/useAccount';
 
 // Keep in sync with MAX_PDF_BYTES in api/generate/route.ts.
@@ -28,7 +30,6 @@ type Result = {
   pdfName?: string;
   createdAt: string;
 };
-type SaveState = { status: 'saving' } | { status: 'saved' } | { status: 'error'; message: string };
 type ExplanationState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; data: Explanations };
 type Attachment = { name: string; data: string };
 
@@ -62,6 +63,9 @@ export default function Home() {
   const [saves, setSaves] = useState<Record<string, SaveState>>({});
   // The student's saved charts. Null until History is opened.
   const [savedList, setSavedList] = useState<SavedChartSummary[] | null>(null);
+  // The degree plan on screen while it isn't saved, and one brought back after signing in.
+  const unsavedPlanRef = useRef<SavedPlan | null>(null);
+  const [restoredPlan, setRestoredPlan] = useState<SavedPlan | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [pdf, setPdf] = useState<Attachment | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -127,22 +131,30 @@ export default function Home() {
   };
 
   async function signIn() {
-    keepUnsavedCharts(history.map((chart) => ({ ...chart, explanations: readyExplanations(chart.id) })));
+    keepUnsavedWork({
+      charts: history.map((chart) => ({ ...chart, explanations: readyExplanations(chart.id) })),
+      plan: unsavedPlanRef.current,
+    });
     try {
       await signInWithGoogle();
     } catch (err) {
-      takeUnsavedCharts();
+      takeUnsavedWork();
       setError(messageOf(err));
       setHistoryError(messageOf(err));
     }
   }
 
-  // Back from Google: show the charts made before signing in, and save them.
+  // Back from Google: show the work done before signing in, and save it.
   const signedIn = Boolean(account);
   useEffect(() => {
     if (accountPending) return;
     async function restore() {
-      const kept = takeUnsavedCharts();
+      const { charts: kept, plan } = takeUnsavedWork();
+      if (plan) {
+        setRestoredPlan(plan);
+        setPlannerOpened(true);
+        if (kept.length === 0) setTab('Degree Routes');
+      }
       if (kept.length === 0) return;
       const charts = kept.map((chart) => ({ ...chart, createdAt: new Date().toISOString() }));
       setHistory((h) => [...h, ...charts]);
@@ -427,6 +439,7 @@ export default function Home() {
                 <>
                   {SAVING_ENABLED && !accountPending && (
                     <SaveStatus
+                      what="flowchart"
                       state={saves[result.id]}
                       signedIn={signedIn}
                       onSignIn={signIn}
@@ -456,7 +469,13 @@ export default function Home() {
         {/* Stays mounted once opened, so switching tabs doesn't lose the plan. */}
         {plannerOpened && (
           <div hidden={tab !== 'Degree Routes'}>
-            <DegreePlanner />
+            <DegreeTab
+              key={restoredPlan?.id}
+              accountId={account?.id}
+              restoredPlan={restoredPlan}
+              unsavedPlanRef={unsavedPlanRef}
+              onSignIn={canSignIn ? signIn : undefined}
+            />
           </div>
         )}
 
@@ -550,43 +569,6 @@ function EmptyState({ text, tall }: { text: string; tall?: boolean }) {
     <div className={`flex items-center justify-center rounded border border-dashed border-gray-300 p-6 text-center text-gray-500 ${tall ? 'h-64' : 'h-full min-h-40'}`}>
       {text}
     </div>
-  );
-}
-
-function SaveStatus({
-  state,
-  signedIn,
-  onSignIn,
-  onSave,
-}: {
-  state?: SaveState;
-  signedIn: boolean;
-  onSignIn: () => void;
-  onSave: () => void;
-}) {
-  const link = 'text-brand underline underline-offset-2';
-  return (
-    <p className="mb-3 text-sm text-gray-600" aria-live="polite">
-      {!signedIn ? (
-        <>
-          <button type="button" onClick={onSignIn} className={link}>
-            Sign in with Google
-          </button>{' '}
-          to save this flowchart. It disappears when you close or reload the page.
-        </>
-      ) : state?.status === 'saved' ? (
-        'Saved to your History.'
-      ) : state?.status === 'saving' ? (
-        'Saving…'
-      ) : (
-        <>
-          {state?.message ?? 'Not saved.'}{' '}
-          <button type="button" onClick={onSave} className={link}>
-            {state ? 'Try again' : 'Save it'}
-          </button>
-        </>
-      )}
-    </p>
   );
 }
 

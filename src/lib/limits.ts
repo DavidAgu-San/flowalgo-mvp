@@ -8,3 +8,4 @@ export const MAX_QUOTES_CHARS = 40_000;
 // These keep the database inside Neon's free plan: 1 GB, after which Neon refuses every write.
 export const MAX_SAVED_CHARTS = 100;
 export const MAX_DATABASE_BYTES = 900 * 1024 * 1024;
+export const MAX_SAVED_PLANS = 20;

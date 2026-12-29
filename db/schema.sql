@@ -22,3 +22,21 @@ create table if not exists flowcharts (
 
 -- History: one student's charts, newest first.
 create index if not exists flowcharts_by_user on flowcharts (user_id, created_at desc);
+
+create table if not exists degree_plans (
+  id                uuid        primary key,
+  user_id           text        not null,
+  major             text        not null,
+  minor             text        not null,
+  -- What the student pasted in.
+  requirements_text text        not null,
+  completed_text    text        not null,
+  -- Claude's reading of that text (Requirements in src/lib/degree.ts).
+  requirements      jsonb       not null,
+  -- SavedSettings in src/lib/degree.ts. The routes are worked out from it, so they aren't stored.
+  settings          jsonb       not null,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+
+create index if not exists degree_plans_by_user on degree_plans (user_id, created_at desc);

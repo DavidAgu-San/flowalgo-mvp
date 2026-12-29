@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { query } from '@/lib/db';
 import type { Explanations, SavedChart, SavedChartSummary } from '@/lib/flowchart';
 import { MAX_CHART_CHARS, MAX_DATABASE_BYTES, MAX_NOTES_CHARS, MAX_QUOTES_CHARS, MAX_SAVED_CHARTS } from '@/lib/limits';
+import type { SaveResult } from '@/lib/savedWorkApi';
 
 // Every function takes the user's ID and uses it in the query, so nobody can reach
 // another student's charts by guessing an ID.
@@ -36,8 +37,6 @@ export const NewChartSchema = z.object({
   pdfName: z.string().max(255).optional(),
   explanations: ExplanationsSchema.optional(),
 });
-
-export type SaveResult = 'saved' | 'too-many' | 'full' | 'conflict';
 
 export async function saveChart(userId: string, chart: z.infer<typeof NewChartSchema>): Promise<SaveResult> {
   const rows = await query<{ too_many: boolean; full: boolean; inserted: boolean; existing: boolean }>(
