@@ -7,6 +7,7 @@ import PortalCard, { ActionTile } from '@/components/portal/PortalCard';
 import PortalHeader from '@/components/portal/PortalHeader';
 import TabNav, { TABS, type Tab } from '@/components/portal/TabNav';
 import type { Explanations, InferredStep } from '@/lib/flowchart';
+import { MAX_NOTES_CHARS } from '@/lib/limits';
 import { TEMPLATES } from '@/lib/templates';
 
 // Keep in sync with MAX_PDF_BYTES in api/generate/route.ts.
@@ -98,6 +99,11 @@ export default function Home() {
   }
 
   async function generateFlowchart() {
+    // Not a maxLength on the text box: that would cut off pasted notes without saying so.
+    if (notes.trim().length > MAX_NOTES_CHARS) {
+      setError(`Notes are limited to ${MAX_NOTES_CHARS.toLocaleString()} characters. Try one topic at a time.`);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
