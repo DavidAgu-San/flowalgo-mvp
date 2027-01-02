@@ -37,7 +37,7 @@ export default function PrivacyPage() {
             FlowAlgo uses Claude, an AI model from Anthropic. When you generate a flowchart, your notes and any PDF you
             attached are sent to Anthropic. The notes, the chart, and any passages quoted from the PDF are then sent again
             to write the explanations. When you look for degree routes, your major, minor, finished courses, and the
-            requirements you pasted are sent.
+            requirements you pasted are sent. Nothing is sent when you pick one of the built-in majors.
           </p>
           <p>
             FlowAlgo doesn&apos;t add your name or email address to these requests. Anthropic handles them under its{' '}
