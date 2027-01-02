@@ -1,6 +1,6 @@
 import type { Explanations, NodeExplanation } from '@/lib/flowchart';
 
-// Claude only reads the pasted requirements (api/requirements). Everything about
+// Requirements come from programs.ts, or from pasted text that Claude reads (api/requirements). Everything about
 // timing is worked out here, so a route can never break a prerequisite and
 // changing a setting doesn't need another request.
 
@@ -19,6 +19,8 @@ export type Course = {
   corequisites: string[];
   /** Year of study needed to take it, e.g. 4 for senior standing. Missing from plans saved before this was read. */
   minimumYear?: number | null;
+  /** Meant for new students, e.g. orientation, so it goes in the first term it can. */
+  early?: boolean;
 };
 
 export type RequirementGroup = {
@@ -79,6 +81,8 @@ const DEFAULT_CREDITS = { semesters: 3, quarters: 5 };
 const MAX_TERMS = 40;
 const MAX_ROUTES = 5;
 const ATTEMPTS = 150;
+/** A warning about more courses than this gives their number instead. */
+const MAX_NAMED = 8;
 
 const ordinal = (term: Term) => term.year * 4 + SEASONS.indexOf(term.season);
 export const termName = (term: Term) => `${term.season} ${term.year}`;
@@ -146,8 +150,8 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
   if (needed.size === 0) {
     throw new PlanError(
       done.size > 0
-        ? 'Every course in the pasted requirements is already finished, so there is nothing left to plan.'
-        : 'No courses were found in the pasted requirements.',
+        ? 'Every course in these requirements is already finished, so there is nothing left to plan.'
+        : 'No courses were found in these requirements.',
     );
   }
 
@@ -157,7 +161,8 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
   }
   const guessedOffer = [...needed].filter((code) => get(code).offered.length === 0);
   if (guessedOffer.length > 0) {
-    warnings.push(`The text doesn't say when ${list(guessedOffer)} run${guessedOffer.length === 1 ? 's' : ''}, so every term was assumed. Check the timetable.`);
+    const what = guessedOffer.length > MAX_NAMED ? `${guessedOffer.length} of these courses` : list(guessedOffer);
+    warnings.push(`The requirements don't say when ${what} run${guessedOffer.length === 1 ? 's' : ''}, so every term was assumed. Check the timetable.`);
   }
   if (unknown.size > 0) {
     warnings.push(`${list([...unknown])} ${unknown.size === 1 ? 'is' : 'are'} mentioned but not described in the text, so ${unknown.size === 1 ? "it isn't" : "they aren't"} on any route.`);
@@ -179,7 +184,7 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
 
   const chain = chainLengths(needed, done, get);
   const followers = new Map([...needed].map((code) => [code, [...needed].filter((c) => dependsOn(get(c), code)).length]));
-  const byChain: Priority = (code) => chain.get(code)! * 100 + followers.get(code)!;
+  const byChain: Priority = (code) => (get(code).early ? 10000 : 0) + chain.get(code)! * 100 + followers.get(code)!;
 
   // --- Routes -------------------------------------------------------------
 
@@ -204,7 +209,7 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
   add('fastest', 'Fastest', 'Starts the longest prerequisite chains first, so nothing later has to wait.', best);
 
   // "Calculus now" against "statistics now": what happens if a first-term course waits.
-  const first = [...best[0]].sort((a, b) => byChain(b) - byChain(a));
+  const first = best[0].filter((code) => !get(code).early).sort((a, b) => byChain(b) - byChain(a));
   for (const code of first.slice(0, 2)) {
     const terms = search({ notBefore: { code, term: 1 } });
     const instead = terms?.[0].find((c) => !best[0].includes(c));

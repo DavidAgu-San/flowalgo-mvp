@@ -27,10 +27,13 @@ import {
   type Term,
 } from '@/lib/degree';
 import { DEGREE_EXAMPLE } from '@/lib/degreeExample';
+import { CATALOG, PROGRAMS, SCHOOL, checklist, findProgram, toggleFinished, type Program } from '@/lib/programs';
 import { savedPlans } from '@/lib/savedWorkClient';
 import { SAVING_ENABLED } from '@/lib/useAccount';
 
 const OVERVIEW = 'overview';
+/** The choice for a school or major that isn't built in. */
+const PASTE = 'paste';
 // Long enough that a run of quick changes is saved once.
 const SAVE_DELAY_MS = 800;
 
@@ -67,6 +70,11 @@ export default function DegreePlanner({
   const [minor, setMinor] = useState(initial?.minor ?? '');
   const [completed, setCompleted] = useState(initial?.completedText ?? '');
   const [text, setText] = useState(initial?.requirementsText ?? '');
+
+  // A built-in program's id, PASTE, or empty until the student picks one.
+  const [source, setSource] = useState(() => (initial ? (findProgram(initial.requirementsText)?.id ?? PASTE) : ''));
+  const program = findProgram(source);
+  const [finished, setFinished] = useState<string[]>(program && initial ? initial.requirements.completed : []);
 
   const [today] = useState(() => new Date());
   const [year, setYear] = useState(initial?.settings.year ?? 3);
@@ -137,6 +145,44 @@ export default function DegreePlanner({
     return () => clearTimeout(timer);
   }, [plan, accountId]);
 
+  function show(result: Omit<SavedPlan, 'id' | 'settings'>) {
+    setRead({ id: crypto.randomUUID(), ...result });
+    setSaveState(undefined);
+    setView(OVERVIEW);
+  }
+
+  const nextFall: Term = { season: 'Fall', year: today.getMonth() < 8 ? today.getFullYear() : today.getFullYear() + 1 };
+
+  function pick(id: string) {
+    const picked = findProgram(id);
+    setSource(id);
+    setError('');
+    if (!picked) {
+      setYear(3);
+      setMaxCredits(15);
+      return;
+    }
+    // Shared courses stay ticked when switching between majors.
+    setFinished((codes) => codes.filter((code) => picked.requirements.courses.some((c) => c.code === code)));
+    if (program) return;
+    // A new student with a full load. General education is on these routes too, so 15 credits wouldn't be enough.
+    setYear(1);
+    setCalendar('semesters');
+    setStart(nextFall);
+    setTarget(null);
+    setMaxCredits(18);
+  }
+
+  function findProgramRoutes({ id, major, requirements }: Program) {
+    show({
+      requirements: { ...requirements, completed: finished },
+      major,
+      minor: '',
+      completedText: finished.join(', '),
+      requirementsText: id,
+    });
+  }
+
   async function findRoutes() {
     setLoading(true);
     setError('');
@@ -148,16 +194,13 @@ export default function DegreePlanner({
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? 'Something went wrong.');
-      setRead({
-        id: crypto.randomUUID(),
+      show({
         requirements: data,
         major: major.trim(),
         minor: minor.trim(),
         completedText: completed.trim(),
         requirementsText: text.trim(),
       });
-      setSaveState(undefined);
-      setView(OVERVIEW);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -173,47 +216,64 @@ export default function DegreePlanner({
     // A junior starting in the fall has two full years, enough to compare routes.
     setYear(3);
     setCalendar('semesters');
-    setStart({ season: 'Fall', year: today.getMonth() < 8 ? today.getFullYear() : today.getFullYear() + 1 });
+    setStart(nextFall);
     setTarget(null);
   }
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       <PortalCard title="Degree Requirements" pinned={false} className="lg:col-span-2" bodyClassName="flex flex-col">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Major">
-            <input className={FIELD} value={major} onChange={(e) => setMajor(e.target.value)} placeholder="Computer Science" />
-          </Field>
-          <Field label="Minor (optional)">
-            <input className={FIELD} value={minor} onChange={(e) => setMinor(e.target.value)} placeholder="Informatics" />
-          </Field>
-        </div>
-        <Field label="Requirements for both, from the catalogue or your degree audit" className="mt-4 flex flex-1 flex-col">
-          <textarea
-            className="min-h-56 w-full flex-1 resize-y rounded border border-gray-300 p-4 font-mono text-sm leading-6 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Paste course lists with prerequisites, credits, and the terms they run in..."
-          />
+        <Field label="Your major">
+          <select className={FIELD} value={source} onChange={(e) => pick(e.target.value)}>
+            <option value="" disabled>Choose your major</option>
+            <optgroup label={`${SCHOOL}, ${CATALOG}`}>
+              {PROGRAMS.map(({ id, major }) => <option key={id} value={id}>{major}</option>)}
+            </optgroup>
+            <option value={PASTE}>Another school or major (paste requirements)</option>
+          </select>
         </Field>
-        <Field label="Courses you've finished or are taking now (optional)" className="mt-4">
-          <input className={FIELD} value={completed} onChange={(e) => setCompleted(e.target.value)} placeholder="CS 101, ENGL 101" />
-        </Field>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={findRoutes}
-            disabled={loading || !major.trim() || !text.trim()}
-            className="inline-flex items-center gap-2 rounded bg-navy-800 px-5 py-3 font-medium text-white transition hover:bg-navy-700 disabled:opacity-50"
-          >
-            <RouteIcon className="size-4 text-gold-400" />
-            {loading ? 'Reading requirements…' : 'Find Routes'}
-          </button>
-          <button type="button" onClick={tryExample} className="text-sm text-brand underline underline-offset-2">
-            Try an example
-          </button>
-          <span className="text-xs text-gray-500">The example is made up, not a real university&apos;s.</span>
-        </div>
+        {program && (
+          <>
+            <FinishedCourses key={program.id} program={program} finished={finished} onChange={setFinished} />
+            <div className="mt-4">
+              <FindButton onClick={() => findProgramRoutes(program)}>
+                {read?.requirementsText === program.id ? 'Update Routes' : 'Find Routes'}
+              </FindButton>
+            </div>
+          </>
+        )}
+        {source === PASTE && (
+          <>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field label="Major">
+                <input className={FIELD} value={major} onChange={(e) => setMajor(e.target.value)} placeholder="Computer Science" />
+              </Field>
+              <Field label="Minor (optional)">
+                <input className={FIELD} value={minor} onChange={(e) => setMinor(e.target.value)} placeholder="Informatics" />
+              </Field>
+            </div>
+            <Field label="Requirements for both, from the catalogue or your degree audit" className="mt-4 flex flex-1 flex-col">
+              <textarea
+                className="min-h-56 w-full flex-1 resize-y rounded border border-gray-300 p-4 font-mono text-sm leading-6 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="Paste course lists with prerequisites, credits, and the terms they run in..."
+              />
+            </Field>
+            <Field label="Courses you've finished or are taking now (optional)" className="mt-4">
+              <input className={FIELD} value={completed} onChange={(e) => setCompleted(e.target.value)} placeholder="CS 101, ENGL 101" />
+            </Field>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <FindButton onClick={findRoutes} disabled={loading || !major.trim() || !text.trim()}>
+                {loading ? 'Reading requirements…' : 'Find Routes'}
+              </FindButton>
+              <button type="button" onClick={tryExample} className="text-sm text-brand underline underline-offset-2">
+                Try an example
+              </button>
+              <span className="text-xs text-gray-500">The example is made up, not a real university&apos;s.</span>
+            </div>
+          </>
+        )}
         {error && <p className="mt-4 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       </PortalCard>
 
@@ -259,7 +319,7 @@ export default function DegreePlanner({
           <div className="flex h-64 items-center justify-center text-gray-500">Reading the requirements…</div>
         ) : !planned || !read ? (
           <div className="flex h-64 items-center justify-center rounded border border-dashed border-gray-300 p-6 text-center text-gray-500">
-            Paste your requirements above and click Find Routes.
+            {program ? 'Tick what you have finished, then click Find Routes.' : source === PASTE ? 'Paste your requirements above and click Find Routes.' : 'Pick your major above to see your routes.'}
           </div>
         ) : (
           <>
@@ -273,7 +333,14 @@ export default function DegreePlanner({
               />
             )}
             {planned.plan ? (
-              <Routes plan={planned.plan} settings={planned.settings} other={read.requirements.other} view={view} onView={setView} />
+              <Routes
+                plan={planned.plan}
+                settings={planned.settings}
+                other={read.requirements.other}
+                builtIn={findProgram(read.requirementsText) !== undefined}
+                view={view}
+                onView={setView}
+              />
             ) : (
               <p className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-700">{planned.message}</p>
             )}
@@ -290,12 +357,15 @@ function Routes({
   plan,
   settings,
   other,
+  builtIn,
   view,
   onView,
 }: {
   plan: Plan;
   settings: PlanSettings;
   other: string[];
+  /** Whether the requirements came with the app instead of being pasted. */
+  builtIn: boolean;
   view: string;
   onView: (view: string) => void;
 }) {
@@ -348,13 +418,74 @@ function Routes({
       <section className="mt-6 rounded border border-gold-400 bg-gold-50/60 p-4 text-sm text-gray-700">
         <h3 className="font-semibold text-navy-900">Check before you register</h3>
         <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li>These routes only cover the requirements you pasted. Confirm them with your adviser.</li>
+          <li>
+            {builtIn
+              ? `These routes follow the ${SCHOOL} ${CATALOG}, which may not be the one you started under. Confirm them with your adviser.`
+              : 'These routes only cover the requirements you pasted. Confirm them with your adviser.'}
+          </li>
           {plan.warnings.map((text) => <li key={text}>{text}</li>)}
           {other.map((text) => <li key={text}>Not on the routes: {text}</li>)}
           {plan.completed.length > 0 && <li>Counted as finished: {plan.completed.join(', ')}.</li>}
         </ul>
       </section>
     </>
+  );
+}
+
+/** The program's courses to tick, so nothing has to be typed. */
+function FinishedCourses({ program, finished, onChange }: { program: Program; finished: string[]; onChange: (codes: string[]) => void }) {
+  return (
+    <fieldset className="mt-4">
+      <legend className="text-sm font-medium text-gray-700">Courses you&apos;ve finished or are taking now</legend>
+      <p className="mt-1 text-xs text-gray-500">
+        New students can skip this. Ticking a course also ticks the ones that come before it. Tick courses you placed out of too.
+      </p>
+      <div className="mt-2 divide-y divide-gray-200 rounded border border-gray-300">
+        {checklist(program).map(({ name, courses }) => {
+          const ticked = courses.filter((c) => finished.includes(c.code)).length;
+          return (
+            <details key={name}>
+              <summary className="cursor-pointer px-3 py-2 text-sm text-navy-900 hover:bg-gray-50">
+                {name}{' '}
+                <span className="text-gray-500">
+                  ({ticked > 0 ? `${ticked} of ${courses.length} ticked` : courses.length})
+                </span>
+              </summary>
+              <div className="grid gap-x-4 gap-y-2 px-3 pb-3 pt-1 sm:grid-cols-2">
+                {courses.map(({ code, title }) => (
+                  <label key={code} className="flex items-start gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={finished.includes(code)}
+                      onChange={() => onChange(toggleFinished(program, finished, code))}
+                    />
+                    <span>
+                      {!code.startsWith('GE-') && <span className="font-medium text-navy-900">{code} </span>}
+                      {title}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </details>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+function FindButton({ disabled, onClick, children }: { disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="inline-flex items-center gap-2 rounded bg-navy-800 px-5 py-3 font-medium text-white transition hover:bg-navy-700 disabled:opacity-50"
+    >
+      <RouteIcon className="size-4 text-gold-400" />
+      {children}
+    </button>
   );
 }
 
