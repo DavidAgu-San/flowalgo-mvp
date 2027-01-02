@@ -8,6 +8,7 @@ import SaveStatus, { type SaveState } from '@/components/SaveStatus';
 import {
   PlanError,
   SEASONS,
+  YEARS,
   finishText,
   isBefore,
   overviewChart,
@@ -29,7 +30,6 @@ import { DEGREE_EXAMPLE } from '@/lib/degreeExample';
 import { savedPlans } from '@/lib/savedWorkClient';
 import { SAVING_ENABLED } from '@/lib/useAccount';
 
-const YEARS = ['First year', 'Sophomore', 'Junior', 'Senior'];
 const OVERVIEW = 'overview';
 // Long enough that a run of quick changes is saved once.
 const SAVE_DELAY_MS = 800;
@@ -94,7 +94,7 @@ export default function DegreePlanner({
   const startOptions = Array.from({ length: seasons.length * 2 + 1 }, (_, i) => termAt(next, i, seasons));
   const targetOptions = Array.from({ length: seasons.length * 6 }, (_, i) => termAt(start, i, seasons));
 
-  const settingsKey = JSON.stringify({ calendar, summer, start, target, maxCredits });
+  const settingsKey = JSON.stringify({ calendar, summer, start, target, year, maxCredits });
   const planned = useMemo(() => {
     if (!read) return null;
     const settings: PlanSettings = { ...JSON.parse(settingsKey), major: read.major, minor: read.minor };
@@ -107,8 +107,8 @@ export default function DegreePlanner({
   }, [read, settingsKey]);
 
   const plan = useMemo<SavedPlan | null>(
-    () => (read ? { ...read, settings: { ...JSON.parse(settingsKey), year } } : null),
-    [read, settingsKey, year],
+    () => (read ? { ...read, settings: JSON.parse(settingsKey) } : null),
+    [read, settingsKey],
   );
   // The last version that reached the account, to skip saves that would change nothing.
   const lastSaved = useRef(initialSaved && initial ? versionKey(initial) : '');
