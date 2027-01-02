@@ -28,6 +28,7 @@ export const PlanSchema = z.object({
           offered: z.array(z.enum(SEASONS)),
           prerequisites: z.array(z.array(z.string())),
           corequisites: z.array(z.string()),
+          minimumYear: z.number().min(1).max(4).nullable().optional(),
         }),
       ),
       groups: z.array(

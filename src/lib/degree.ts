@@ -17,6 +17,8 @@ export type Course = {
   prerequisites: string[][];
   /** Must be taken before or together with this course. */
   corequisites: string[];
+  /** Year of study needed to take it, e.g. 4 for senior standing. Missing from plans saved before this was read. */
+  minimumYear?: number | null;
 };
 
 export type RequirementGroup = {
@@ -47,6 +49,8 @@ export type PlanSettings = {
   summer: boolean;
   start: Term;
   target: Term;
+  /** The student's year (1-4) in the start term. */
+  year: number;
   maxCredits: number;
 };
 
@@ -98,6 +102,8 @@ export function termAt(start: Term, index: number, seasons: Season[]): Term {
 export function usualGraduation(start: Term, year: number): Term {
   return { season: 'Spring', year: start.year + 4 - year + (start.season === 'Fall' ? 1 : 0) };
 }
+
+export const YEARS = ['First year', 'Sophomore', 'Junior', 'Senior'];
 
 const normalize = (code: string) => code.trim().replace(/\s+/g, ' ').toUpperCase();
 
@@ -155,6 +161,20 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
   }
   if (unknown.size > 0) {
     warnings.push(`${list([...unknown])} ${unknown.size === 1 ? 'is' : 'are'} mentioned but not described in the text, so ${unknown.size === 1 ? "it isn't" : "they aren't"} on any route.`);
+  }
+
+  // Schools usually set class standing by credits earned. Here a new year starts each fall.
+  const earliest = (code: string) => {
+    let index = 0;
+    for (let year = settings.year; year < (get(code).minimumYear ?? 1); ) {
+      index += 1;
+      if (termAt(settings.start, index, seasons).season === 'Fall') year += 1;
+    }
+    return index;
+  };
+  const waiting = [...needed].filter((code) => earliest(code) > 0);
+  if (waiting.length > 0) {
+    warnings.push(`${list(waiting)} need${waiting.length === 1 ? 's' : ''} a certain class standing. That was worked out from your year, so check it against your credits.`);
   }
 
   const chain = chainLengths(needed, done, get);
@@ -217,12 +237,26 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
 
     const missing = (code: string) => !done.has(code) && !needed.has(code);
 
+    // Every course that will be on the route whatever is chosen, so it can already count as a prerequisite.
+    const fixed = new Set<string>();
+
+    /** Whether taking `code` could have to wait for `target`. */
+    function reaches(code: string, target: string, seen: Set<string> = new Set()): boolean {
+      if (code === target) return true;
+      if (done.has(code) || seen.has(code)) return false;
+      seen.add(code);
+      const { prerequisites, corequisites } = get(code);
+      return [...prerequisites.flat(), ...corequisites].some((c) => reaches(c, target, seen));
+    }
+    /** Whether `code` is on the route anyway and can come before `next`. */
+    const isComing = (code: string, next: string) => done.has(code) || ((needed.has(code) || fixed.has(code)) && !reaches(code, next));
+
     /** Unfinished courses that taking this one would add, itself included. */
     function closure(code: string, path: Set<string> = new Set()): Set<string> {
       if (!missing(code) || path.has(code)) return path;
       path.add(code);
       for (const group of get(code).prerequisites) {
-        if (group.some((c) => !missing(c) || path.has(c))) continue;
+        if (group.some((c) => isComing(c, code) || path.has(c))) continue;
         closure(cheapest(group, path), path);
       }
       for (const co of get(code).corequisites) closure(co, path);
@@ -249,6 +283,9 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
       const label = `${group.name} (${(program === 'minor' && settings.minor) || settings.major || 'degree'} ${program})`;
       return { ...group, options, label, choose: Math.max(0, group.choose) };
     });
+    for (const group of groups.filter((g) => g.choose >= g.options.length)) {
+      group.options.filter((code) => !done.has(code)).forEach((code) => fixed.add(code));
+    }
     // Fixed requirements first, so a choice can reuse a course that is needed anyway.
     for (const group of groups.filter((g) => g.choose >= g.options.length)) {
       if (group.choose > group.options.length) {
@@ -293,6 +330,7 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
         const course = get(code);
         return (
           !(notBefore?.code === code && index < notBefore.term) &&
+          index >= earliest(code) &&
           (course.offered.length === 0 || course.offered.includes(season)) &&
           course.prerequisites.every((group) => group.some((c) => taken.has(c)))
         );
@@ -324,7 +362,7 @@ export function planRoutes(requirements: Requirements, settings: PlanSettings): 
     let shortest = build(byChain, notBefore);
     if (!shortest) return null;
     const total = [...needed].reduce((sum, code) => sum + credits(code), 0);
-    const floor = Math.max(Math.ceil(total / settings.maxCredits), ...chain.values());
+    const floor = Math.max(Math.ceil(total / settings.maxCredits), ...[...needed].map((code) => earliest(code) + chain.get(code)!));
     for (let i = 0; i < ATTEMPTS && shortest.length > floor; i += 1) {
       const jitter = new Map([...needed].map((code) => [code, random() * (i % 2 ? 150 : 1000)]));
       const next = build((code) => byChain(code) + jitter.get(code)!, notBefore);
@@ -497,10 +535,12 @@ export function routeChart(plan: Plan, route: Route, settings: PlanSettings): Ch
           : `There is no slack here: taking it later in this order means missing ${target}.`;
     const why = opens.length > 0 ? `It has to come before ${list(opens)}.` : 'Nothing else is waiting on it.';
     const needs = waitsFor(code);
+    const { minimumYear } = course(code);
+    const standing = minimumYear && minimumYear > 1 ? `\n\nIt needs ${YEARS[minimumYear - 1].toLowerCase()} standing.` : '';
     return explain(
       ids.get(code)!,
       `${why} ${room > 0 ? `Could wait up to ${room} term${room === 1 ? '' : 's'} if the credits fit.` : 'No room to delay it.'}`,
-      `Counts toward: ${plan.reasons.get(code)!.join('; ')}.\n\n${why} ${timing}${needs.length ? `\n\nOn this route it comes after ${list(needs)}.` : ''}`,
+      `Counts toward: ${plan.reasons.get(code)!.join('; ')}.\n\n${why} ${timing}${needs.length ? `\n\nOn this route it comes after ${list(needs)}.` : ''}${standing}`,
       course(code).about,
     );
   });
@@ -614,7 +654,7 @@ export function overviewChart(plan: Plan, settings: PlanSettings): Chart {
 // --- Saved plans -------------------------------------------------------------
 
 /** Holds the terms themselves, not "next term", so a plan reopened later doesn't shift. */
-export type SavedSettings = Omit<PlanSettings, 'major' | 'minor'> & { year: number };
+export type SavedSettings = Omit<PlanSettings, 'major' | 'minor'>;
 
 /** Everything needed to reopen a plan without asking Claude again. */
 export type SavedPlan = {
